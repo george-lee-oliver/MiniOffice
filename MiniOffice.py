@@ -3,11 +3,58 @@ from PySide6.QtWidgets import (QApplication, QDockWidget, QLabel, QLineEdit,
                                QWidget, QVBoxLayout, QHBoxLayout, QFileDialog,
                                QColorDialog, QFontDialog, QPlainTextEdit)
 from PySide6.QtGui import QAction, QFont, QTextCursor, QTextDocument
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QObject, QThread, QTimer, Signal, Slot
 from pathlib import Path
 import multiprocessing as mp
 from queue import Empty
+from threading import Event, Lock
 from trabajadores import analizar_archivos
+
+
+class Buzon:
+    def __init__(self):
+        self.lock = Lock()
+        self.pendiente = None
+
+    def guardar(self, peticion):
+        with self.lock:
+            self.pendiente = peticion
+
+    def sacar(self):
+        with self.lock:
+            peticion = self.pendiente
+            self.pendiente = None
+            return peticion
+
+
+class Trabajador(QObject):
+    resultado = Signal(int, int, int, int)
+    error = Signal(int, int, str)
+    terminado = Signal()
+
+    def __init__(self, buzon, parar):
+        super().__init__()
+        self.buzon = buzon
+        self.parar = parar
+
+    @Slot()
+    def ejecutar(self):
+        try:
+            while not self.parar.is_set():
+                peticion = self.buzon.sacar()
+                if peticion is None:
+                    self.parar.wait(0.02)
+                    continue
+                documento, version, texto = peticion
+                try:
+                    palabras = len(texto.split())
+                    caracteres = len(texto)
+                    if not self.parar.is_set():
+                        self.resultado.emit(documento, version, palabras, caracteres)
+                except Exception as error:
+                    self.error.emit(documento, version, str(error))
+        finally:
+            self.terminado.emit()
 
 
 class Ventana(QMainWindow):
@@ -18,6 +65,9 @@ class Ventana(QMainWindow):
         self.archivo_actual = None
 
         self.analizando = False
+        self.documento = 1
+        self.version = 0
+        self.cerrando = False
 
         barra_menu = self.menuBar()
         menu_archivo = barra_menu.addMenu("Archivo")
@@ -35,7 +85,7 @@ class Ventana(QMainWindow):
         layout_editor.addStretch(1)
         self.setCentralWidget(contenedor)
 
-        self.etiqueta_palabras = QLabel("Palabras: 0")
+        self.etiqueta_palabras = QLabel("Palabras: 0 | Caracteres: 0")
         self.statusBar().addPermanentWidget(self.etiqueta_palabras)
         self.editor.textChanged.connect(self.contar_palabras)
 
@@ -131,6 +181,14 @@ class Ventana(QMainWindow):
         menu_herramientas.addAction(accion_informe)
         accion_informe.triggered.connect(self.informe_carpeta)
 
+        self.accion_detener = QAction("Detener contador", self)
+        menu_herramientas.addAction(self.accion_detener)
+        self.accion_detener.triggered.connect(self.detener)
+
+        accion_prioridad = QAction("Cambiar prioridad del contador", self)
+        menu_herramientas.addAction(accion_prioridad)
+        accion_prioridad.triggered.connect(self.cambiar_prioridad)
+
         barra = QToolBar("Herramientas")
         self.addToolBar(barra)
         barra.addAction(accion_nuevo)
@@ -207,12 +265,84 @@ class Ventana(QMainWindow):
         self.timer.setInterval(100)
         self.timer.timeout.connect(self.consultar)
 
+        self.buzon = Buzon()
+        self.parar = Event()
+        self.hilo = QThread(self)
+        self.trabajador = Trabajador(self.buzon, self.parar)
+        self.trabajador.moveToThread(self.hilo)
+        self.hilo.started.connect(self.trabajador.ejecutar)
+        self.trabajador.terminado.connect(self.hilo.quit)
+        self.trabajador.terminado.connect(self.trabajador.deleteLater)
+        self.trabajador.resultado.connect(self.mostrar_recuento)
+        self.trabajador.error.connect(self.mostrar_error)
+        self.hilo.finished.connect(self.finalizado)
+        self.hilo.start()
+
     def contar_palabras(self):
-        texto = self.editor.toPlainText()
-        palabras = texto.split()
-        self.etiqueta_palabras.setText("Palabras: " + str(len(palabras)))
+        if self.parar.is_set():
+            return
+        self.version = self.version + 1
+        self.buzon.guardar((self.documento, self.version, self.editor.toPlainText()))
+        self.etiqueta_palabras.setText("Contando...")
+
+    @Slot(int, int, int, int)
+    def mostrar_recuento(self, documento, version, palabras, caracteres):
+        if documento == self.documento and version == self.version:
+            self.etiqueta_palabras.setText("Palabras: " + str(palabras) + " | Caracteres: " + str(caracteres))
+
+    @Slot(int, int, str)
+    def mostrar_error(self, documento, version, mensaje):
+        if documento == self.documento and version == self.version:
+            self.etiqueta_palabras.setText("Error al contar")
+            self.statusBar().showMessage("Error en el contador: " + mensaje)
+
+    @Slot()
+    def detener(self):
+        self.version = self.version + 1
+        self.buzon.guardar(None)
+        self.parar.set()
+        self.accion_detener.setEnabled(False)
+        self.etiqueta_palabras.setText("Deteniendo...")
+
+    @Slot()
+    def finalizado(self):
+        if not self.hilo.wait(0):
+            QTimer.singleShot(10, self.finalizado)
+            return
+        self.hilo.deleteLater()
+        self.hilo = None
+        self.trabajador = None
+        if self.cerrando:
+            self.close()
+        else:
+            self.etiqueta_palabras.setText("Contador detenido")
+
+    @Slot()
+    def cambiar_prioridad(self):
+        if self.hilo is None or not self.hilo.isRunning():
+            self.statusBar().showMessage("El contador no está en marcha")
+            return
+        antes = self.hilo.priority()
+        if antes == QThread.Priority.LowPriority:
+            self.hilo.setPriority(QThread.Priority.NormalPriority)
+        else:
+            self.hilo.setPriority(QThread.Priority.LowPriority)
+        despues = self.hilo.priority()
+        self.statusBar().showMessage("Prioridad del contador: " + antes.name + " -> " + despues.name)
+
+    def closeEvent(self, evento):
+        self.cerrando = True
+        if self.analizando:
+            self.cancelar_informe()
+        if self.hilo is not None:
+            self.detener()
+        if self.hilo is not None or self.analizando:
+            evento.ignore()
+        else:
+            evento.accept()
 
     def nuevo(self):
+        self.documento = self.documento + 1
         self.editor.clear()
         self.archivo_actual = None
         self.statusBar().showMessage("Documento nuevo", 3000)
@@ -223,6 +353,7 @@ class Ventana(QMainWindow):
             return
         with open(ruta, "r", encoding="utf-8") as archivo:
             texto = archivo.read()
+        self.documento = self.documento + 1
         self.editor.setPlainText(texto)
         self.archivo_actual = ruta
         self.statusBar().showMessage("Archivo abierto con éxito", 3000)
@@ -416,6 +547,9 @@ class Ventana(QMainWindow):
         self.registro.appendPlainText("")
         self.registro.appendPlainText("TOTAL: " + str(total_palabras) + " palabras, " +
                                       str(total_caracteres) + " caracteres")
+        if self.cerrando:
+            self.close()
+            return
         if self.parada.is_set():
             self.estado_informe.setText("Análisis cancelado: " + str(len(self.resultados)) + " de " +
                                         str(self.total_archivos) + " archivos")

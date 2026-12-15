@@ -70,10 +70,12 @@ python MiniOffice.py
 | Opción | Atajo | Qué hace |
 |---|---|---|
 | Informe de carpeta | Sin atajo | Cuenta las palabras y los caracteres de todos los .txt de una carpeta |
+| Detener contador | Sin atajo | Para el contador de palabras y caracteres |
+| Cambiar prioridad del contador | Sin atajo | Cambia la prioridad del hilo entre baja y normal |
 
 La barra de herramientas tiene los botones Nuevo, Abrir, Guardar, Deshacer, Rehacer, Cortar, Copiar, Pegar, Buscar y Reemplazar. Usan las mismas acciones que los menús.
 
-En la barra de estado salen los mensajes de cada operación (por ejemplo "Archivo guardado con éxito") y a la derecha un contador de palabras que se actualiza al escribir, al abrir un archivo y al pulsar Nuevo.
+En la barra de estado salen los mensajes de cada operación (por ejemplo "Archivo guardado con éxito") y a la derecha un contador de palabras y caracteres que se actualiza al escribir, al abrir un archivo y al pulsar Nuevo.
 
 ## Formato de archivo
 
@@ -146,6 +148,14 @@ Analiza todos los .txt de una carpeta y muestra las palabras y los caracteres de
 - Los procesos envían los resultados por una cola y la ventana los recoge con un `QTimer`, así que no se bloquea.
 - Se puede **cancelar** a mitad y **guardar** el resultado en un .txt.
 - Si un archivo no se puede leer, por ejemplo porque no está en UTF-8, lo indica y sigue con los demás.
+
+### Contador en segundo plano (QThread)
+
+El contador de palabras y caracteres trabaja en un hilo aparte para no frenar la escritura.
+
+- El editor deja el texto en un buzón protegido con un `Lock`, que guarda solo la última petición.
+- Cada petición lleva un número de versión. Si llega un resultado antiguo, se descarta.
+- Al cerrar la ventana, la app espera a que terminen el hilo y los procesos.
 
 ## Pruebas realizadas
 
