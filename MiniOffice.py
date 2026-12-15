@@ -1,8 +1,13 @@
 from PySide6.QtWidgets import (QApplication, QDockWidget, QLabel, QLineEdit,
                                QMainWindow, QPushButton, QTextEdit, QToolBar,
-                               QWidget, QVBoxLayout, QHBoxLayout, QFileDialog, QColorDialog, QFontDialog)
+                               QWidget, QVBoxLayout, QHBoxLayout, QFileDialog,
+                               QColorDialog, QFontDialog, QPlainTextEdit)
 from PySide6.QtGui import QAction, QFont, QTextCursor, QTextDocument
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
+from pathlib import Path
+import multiprocessing as mp
+from queue import Empty
+from trabajadores import analizar_archivos
 
 
 class Ventana(QMainWindow):
@@ -12,11 +17,14 @@ class Ventana(QMainWindow):
         self.resize(800, 600)
         self.archivo_actual = None
 
+        self.analizando = False
+
         barra_menu = self.menuBar()
         menu_archivo = barra_menu.addMenu("Archivo")
         menu_editar = barra_menu.addMenu("Editar")
         menu_formato = barra_menu.addMenu("Formato")
         menu_ver = barra_menu.addMenu("Ver")
+        menu_herramientas = barra_menu.addMenu("Herramientas")
 
         self.editor = QTextEdit()
 
@@ -119,6 +127,10 @@ class Ventana(QMainWindow):
         menu_ver.addAction(accion_alejar)
         accion_alejar.triggered.connect(self.editor.zoomOut)
 
+        accion_informe = QAction("Informe de carpeta", self)
+        menu_herramientas.addAction(accion_informe)
+        accion_informe.triggered.connect(self.informe_carpeta)
+
         barra = QToolBar("Herramientas")
         self.addToolBar(barra)
         barra.addAction(accion_nuevo)
@@ -168,6 +180,33 @@ class Ventana(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.dock)
         self.dock.hide()
 
+        self.estado_informe = QLabel("Elige una carpeta en Herramientas, Informe de carpeta")
+        self.boton_cancelar = QPushButton("Cancelar")
+        self.boton_cancelar.setEnabled(False)
+        self.boton_cancelar.clicked.connect(self.cancelar_informe)
+        self.registro = QPlainTextEdit()
+        self.registro.setReadOnly(True)
+        self.boton_guardar_informe = QPushButton("Guardar informe")
+        self.boton_guardar_informe.setEnabled(False)
+        self.boton_guardar_informe.clicked.connect(self.guardar_informe)
+
+        contenido_informe = QWidget()
+        layout_informe = QVBoxLayout()
+        layout_informe.addWidget(self.estado_informe)
+        layout_informe.addWidget(self.boton_cancelar)
+        layout_informe.addWidget(self.registro)
+        layout_informe.addWidget(self.boton_guardar_informe)
+        contenido_informe.setLayout(layout_informe)
+
+        self.dock_informe = QDockWidget("Informe de carpeta", self)
+        self.dock_informe.setWidget(contenido_informe)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.dock_informe)
+        self.dock_informe.hide()
+
+        self.timer = QTimer(self)
+        self.timer.setInterval(100)
+        self.timer.timeout.connect(self.consultar)
+
     def contar_palabras(self):
         texto = self.editor.toPlainText()
         palabras = texto.split()
@@ -176,7 +215,7 @@ class Ventana(QMainWindow):
     def nuevo(self):
         self.editor.clear()
         self.archivo_actual = None
-        self.statusBar().showMessage("Documento nuevo")
+        self.statusBar().showMessage("Documento nuevo", 3000)
 
     def abrir(self):
         ruta, filtro = QFileDialog.getOpenFileName(self, "Abrir")
@@ -186,7 +225,7 @@ class Ventana(QMainWindow):
             texto = archivo.read()
         self.editor.setPlainText(texto)
         self.archivo_actual = ruta
-        self.statusBar().showMessage("Archivo abierto con éxito")
+        self.statusBar().showMessage("Archivo abierto con éxito", 3000)
 
     def guardar(self):
         if self.archivo_actual is None:
@@ -196,7 +235,7 @@ class Ventana(QMainWindow):
             self.archivo_actual = ruta
         with open(self.archivo_actual, "w", encoding="utf-8") as archivo:
             archivo.write(self.editor.toPlainText())
-        self.statusBar().showMessage("Archivo guardado con éxito")
+        self.statusBar().showMessage("Archivo guardado con éxito", 3000)
 
     def mostrar_dock(self):
         self.dock.show()
@@ -205,22 +244,22 @@ class Ventana(QMainWindow):
     def buscar_siguiente(self):
         texto = self.campo_buscar.text()
         if texto == "":
-            self.statusBar().showMessage("Escribe un texto para buscar")
+            self.statusBar().showMessage("Escribe un texto para buscar", 3000)
             return
         if self.editor.find(texto):
-            self.statusBar().showMessage("Se ha encontrado")
+            self.statusBar().showMessage("Se ha encontrado", 3000)
         else:
-            self.statusBar().showMessage("No se han encontrado más hacia adelante")
+            self.statusBar().showMessage("No se han encontrado más hacia adelante", 3000)
 
     def reemplazar(self):
         texto_buscado = self.campo_buscar.text()
         if texto_buscado == "":
-            self.statusBar().showMessage("Escribe un texto para buscar")
+            self.statusBar().showMessage("Escribe un texto para buscar", 3000)
             return
         texto_seleccionado = self.editor.textCursor().selectedText()
         if texto_seleccionado.lower() == texto_buscado.lower():
             self.editor.insertPlainText(self.campo_reemplazar.text())
-            self.statusBar().showMessage("Texto reemplazado")
+            self.statusBar().showMessage("Texto reemplazado", 3000)
         else:
             self.buscar_siguiente()
 
@@ -237,31 +276,31 @@ class Ventana(QMainWindow):
     def buscar_anterior(self):
         texto = self.campo_buscar.text()
         if texto == "":
-            self.statusBar().showMessage("Escribe un texto para buscar")
+            self.statusBar().showMessage("Escribe un texto para buscar", 3000)
             return
         if self.editor.find(texto, QTextDocument.FindFlag.FindBackward):
-            self.statusBar().showMessage("Se ha encontrado")
+            self.statusBar().showMessage("Se ha encontrado", 3000)
         else:
-            self.statusBar().showMessage("No se han encontrado más hacia atrás")
+            self.statusBar().showMessage("No se han encontrado más hacia atrás", 3000)
 
     def buscar_todas(self):
         texto = self.campo_buscar.text()
         if texto == "":
-            self.statusBar().showMessage("Escribe un texto para buscar")
+            self.statusBar().showMessage("Escribe un texto para buscar", 3000)
             return
         self.editor.moveCursor(QTextCursor.MoveOperation.Start)
         contador = 0
         while self.editor.find(texto):
             contador = contador + 1
         if contador == 0:
-            self.statusBar().showMessage("No se ha encontrado el texto")
+            self.statusBar().showMessage("No se ha encontrado el texto", 3000)
         else:
-            self.statusBar().showMessage("Se han encontrado " + str(contador) + " coincidencias")
+            self.statusBar().showMessage("Se han encontrado " + str(contador) + " coincidencias", 3000)
 
     def reemplazar_todas(self):
         texto = self.campo_buscar.text()
         if texto == "":
-            self.statusBar().showMessage("Escribe un texto para buscar")
+            self.statusBar().showMessage("Escribe un texto para buscar", 3000)
             return
         self.editor.moveCursor(QTextCursor.MoveOperation.Start)
         contador = 0
@@ -269,9 +308,9 @@ class Ventana(QMainWindow):
             self.editor.insertPlainText(self.campo_reemplazar.text())
             contador = contador + 1
         if contador == 0:
-            self.statusBar().showMessage("No se ha encontrado el texto")
+            self.statusBar().showMessage("No se ha encontrado el texto", 3000)
         else:
-            self.statusBar().showMessage("Se han reemplazado " + str(contador) + " coincidencias")
+            self.statusBar().showMessage("Se han reemplazado " + str(contador) + " coincidencias", 3000)
 
     def poner_negrita(self):
         if self.editor.fontWeight() == QFont.Weight.Bold:
@@ -290,6 +329,113 @@ class Ventana(QMainWindow):
             self.editor.setFontUnderline(False)
         else:
             self.editor.setFontUnderline(True)
+
+    def informe_carpeta(self):
+        if self.analizando:
+            return
+        carpeta = QFileDialog.getExistingDirectory(self, "Elegir carpeta")
+        if carpeta == "":
+            return
+        rutas = []
+        for ruta in Path(carpeta).glob("*.txt"):
+            rutas.append(str(ruta))
+        if len(rutas) == 0:
+            self.statusBar().showMessage("La carpeta no tiene archivos .txt", 3000)
+            return
+        self.dock_informe.show()
+        self.arrancar(rutas)
+
+    def arrancar(self, rutas):
+        ctx = mp.get_context("spawn")
+        self.cola = ctx.Queue()
+        self.parada = ctx.Event()
+        self.procesos = []
+
+        self.rutas = rutas
+
+        self.total_archivos = len(rutas)
+        self.resultados = []
+        self.errores = 0
+        self.fines = 0
+
+        lotes = [rutas[0::2], rutas[1::2]]
+        for lote in lotes:
+            p = ctx.Process(target=analizar_archivos, args=(lote, self.cola, self.parada))
+            p.start()
+            self.procesos.append(p)
+        self.analizando = True
+        self.registro.clear()
+        self.estado_informe.setText("Analizando " + str(len(rutas)) + " archivos con 2 procesos.")
+        self.boton_cancelar.setEnabled(True)
+        self.boton_guardar_informe.setEnabled(False)
+        self.timer.start()
+
+    def consultar(self):
+        while True:
+            try:
+                mensaje = self.cola.get_nowait()
+            except Empty:
+                break
+            if mensaje["tipo"] == "resultado":
+                self.resultados.append(mensaje)
+                self.registro.appendPlainText(mensaje["archivo"] + ": " + str(mensaje["palabras"]) + " palabras, " +
+                                              str(mensaje["caracteres"]) + " caracteres")
+            elif mensaje["tipo"] == "error":
+                self.errores = self.errores + 1
+                self.registro.appendPlainText(mensaje["archivo"] + ": no se ha podido leer")
+            elif mensaje["tipo"] == "fin":
+                self.fines = self.fines + 1
+        self.estado_informe.setText("Analizados " + str(len(self.resultados)) + " de " + str(self.total_archivos) +
+                                    " archivos")
+        if self.fines == 2:
+            for p in self.procesos:
+                if p.is_alive():
+                    return
+            self.terminar()
+
+    def cancelar_informe(self):
+        self.parada.set()
+        self.boton_cancelar.setEnabled(False)
+        self.estado_informe.setText("Cancelación solicitada")
+
+    def terminar(self):
+        self.timer.stop()
+        for p in self.procesos:
+            p.join()
+            p.close()
+        self.cola.close()
+        self.cola.join_thread()
+        self.analizando = False
+        self.boton_cancelar.setEnabled(False)
+        self.boton_guardar_informe.setEnabled(True)
+        total_palabras = 0
+        total_caracteres = 0
+        for resultado in self.resultados:
+            total_palabras = total_palabras + resultado["palabras"]
+            total_caracteres = total_caracteres + resultado["caracteres"]
+        self.registro.appendPlainText("")
+        self.registro.appendPlainText("TOTAL: " + str(total_palabras) + " palabras, " +
+                                      str(total_caracteres) + " caracteres")
+        if self.parada.is_set():
+            self.estado_informe.setText("Análisis cancelado: " + str(len(self.resultados)) + " de " +
+                                        str(self.total_archivos) + " archivos")
+        else:
+            texto = "Análisis terminado: " + str(len(self.resultados)) + " archivos"
+            if self.errores > 0:
+                texto = texto + " (" + str(self.errores) + " no se han podido leer)"
+            self.estado_informe.setText(texto)
+
+    def guardar_informe(self):
+        ruta, filtro = QFileDialog.getSaveFileName(self, "Guardar informe", "informe.txt", "Texto (*.txt)")
+        if ruta == "":
+            return
+        for original in self.rutas:
+            if Path(original).resolve() == Path(ruta).resolve():
+                self.statusBar().showMessage("No se puede guardar encima de un archivo analizado", 3000)
+                return
+        with open(ruta, "w", encoding="utf-8") as archivo:
+            archivo.write(self.registro.toPlainText())
+        self.statusBar().showMessage("Informe guardado con éxito", 3000)
 
 
 if __name__ == "__main__":

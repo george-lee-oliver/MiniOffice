@@ -65,6 +65,12 @@ python MiniOffice.py
 | Acercar | Ctrl++ |
 | Alejar | Ctrl+- |
 
+### Herramientas
+
+| Opción | Atajo | Qué hace |
+|---|---|---|
+| Informe de carpeta | Sin atajo | Cuenta las palabras y los caracteres de todos los .txt de una carpeta |
+
 La barra de herramientas tiene los botones Nuevo, Abrir, Guardar, Deshacer, Rehacer, Cortar, Copiar, Pegar, Buscar y Reemplazar. Usan las mismas acciones que los menús.
 
 En la barra de estado salen los mensajes de cada operación (por ejemplo "Archivo guardado con éxito") y a la derecha un contador de palabras que se actualiza al escribir, al abrir un archivo y al pulsar Nuevo.
@@ -127,6 +133,19 @@ El panel tiene:
 4. Volver a seleccionar la primera y pulsar Ctrl+B: se quita la negrita.
 
 Recordar que estos estilos no se guardan en el .txt.
+
+## Concurrencia
+
+Ampliación hecha para la asignatura de Programación de Servicios y Procesos (2º DAM).
+
+### Informe de carpeta (multiprocessing)
+
+Analiza todos los .txt de una carpeta y muestra las palabras y los caracteres de cada uno y el total.
+
+- Reparte los archivos entre **2 procesos**, que están en `trabajadores.py`.
+- Los procesos envían los resultados por una cola y la ventana los recoge con un `QTimer`, así que no se bloquea.
+- Se puede **cancelar** a mitad y **guardar** el resultado en un .txt.
+- Si un archivo no se puede leer, por ejemplo porque no está en UTF-8, lo indica y sigue con los demás.
 
 ## Pruebas realizadas
 
